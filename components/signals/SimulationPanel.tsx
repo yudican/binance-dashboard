@@ -24,13 +24,17 @@ export default function SimulationPanel({
   trades,
   marks,
   onReset,
+  limit = 30,
+  columns = false,
 }: {
   trades: SimTrade[]
   marks: Record<string, number>
   onReset: () => void
+  limit?: number
+  columns?: boolean
 }) {
   const stats = simStats(trades)
-  const sorted = [...trades].sort((a, b) => b.createdAt - a.createdAt).slice(0, 30)
+  const sorted = [...trades].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit)
 
   return (
     <Card className="h-full">
@@ -64,7 +68,7 @@ export default function SimulationPanel({
             harga menyentuh zona entry.
           </p>
         ) : (
-          <div className="space-y-2">
+          <div className={columns ? "grid items-start gap-2 md:grid-cols-2" : "space-y-2"}>
             {sorted.map((t) => {
               const price = marks[t.symbol] ?? t.lastPrice
               const dir = t.side === 'LONG' ? 1 : -1

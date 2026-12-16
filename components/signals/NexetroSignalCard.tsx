@@ -11,8 +11,15 @@ export function fmtPrice(n: number) {
   return n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
 }
 
+/** Compact price for tight rows: fewer decimals, never wraps. */
+export function fmtPriceShort(n: number) {
+  const abs = Math.abs(n)
+  const dec = abs >= 10000 ? 0 : abs >= 100 ? 2 : abs >= 0.1 ? 4 : 6
+  return n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+}
+
 const STATUS_LABEL = {
-  ready: 'Siap · harga di zona',
+  ready: 'Siap · di zona',
   waiting: 'Menunggu pullback',
   expired: 'Kedaluwarsa',
 } as const
@@ -40,80 +47,108 @@ export default function NexetroSignalCard({
   const disabled = !authed || status === 'expired'
 
   return (
-    <Card className="flex h-full flex-col gap-3 p-4 transition hover:border-primary/40 sm:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+    <Card className="flex h-full flex-col gap-2.5 p-3.5 transition hover:border-primary/40">
+      {/* Header: pair + side/grade, status */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <div
             className={cn(
-              'grid h-9 w-9 shrink-0 place-items-center rounded-lg border',
+              'grid h-8 w-8 shrink-0 place-items-center rounded-lg border',
               long
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                 : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
             )}
           >
-            {long ? <ArrowUpRight className="h-5 w-5" /> : <ArrowDownRight className="h-5 w-5" />}
+            {long ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
           </div>
-          <div>
-            <div className="font-mono text-sm font-bold tracking-tight">{signal.symbol}</div>
-            <div className="text-[11px] text-muted-foreground">
-              Tren 4h {long ? 'naik' : 'turun'} · vol 24h $
-              {(signal.quoteVolume / 1e6).toFixed(0)}jt
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <span className="truncate font-mono text-sm font-bold tracking-tight">
+                {signal.symbol}
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 rounded-full border px-1.5 py-px text-[10px] font-bold',
+                  long
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                )}
+              >
+                {signal.side} {signal.grade}·{signal.score}
+              </span>
+            </div>
+            <div className="truncate text-[11px] text-muted-foreground">
+              Tren 4h {long ? 'naik' : 'turun'} · vol ${(signal.quoteVolume / 1e6).toFixed(0)}jt
             </div>
           </div>
         </div>
-        <div className="flex flex-col items-end gap-1.5">
-          <span
-            className={cn(
-              'rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide',
-              long
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+        <span
+          className={cn(
+            'shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium',
+            status === 'ready'
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+              : status === 'waiting'
+                ? 'border-primary/30 bg-primary/10 text-primary'
+                : 'border-border bg-muted/40 text-muted-foreground'
+          )}
+        >
+          {STATUS_LABEL[status]}
+          {status === 'waiting' && ` ${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%`}
+        </span>
+      </div>
+
+      {/* Live price + RR */}
+      <div className="flex items-end justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+            {livePrice !== undefined && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
             )}
-          >
-            {signal.side} · {signal.grade} · {signal.score}
-          </span>
-          <span
-            className={cn(
-              'rounded-full border px-2 py-0.5 text-[10px] font-medium',
-              status === 'ready'
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : status === 'waiting'
-                  ? 'border-primary/30 bg-primary/10 text-primary'
-                  : 'border-border bg-muted/40 text-muted-foreground'
-            )}
-          >
-            {STATUS_LABEL[status]}
-            {status === 'waiting' && ` · ${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%`}
-          </span>
+            {livePrice !== undefined ? 'Harga live' : 'Harga scan'}
+          </div>
+          <div className="truncate font-mono text-lg font-black leading-tight">
+            {fmtPriceShort(price)}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">RR</div>
+          <div className="font-mono text-lg font-black leading-tight text-primary">
+            {signal.rr.toFixed(2)}
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-center">
-        <Cell
-          label={livePrice !== undefined ? 'Harga live' : 'Harga scan'}
-          value={fmtPrice(price)}
-          pulse={livePrice !== undefined}
-        />
-        <Cell label="RR" value={signal.rr.toFixed(2)} accent />
-        <Cell
-          label="Zona entry"
-          value={`${fmtPrice(signal.entryZone[0])} – ${fmtPrice(signal.entryZone[1])}`}
-        />
-        <Cell label="Entry limit" value={fmtPrice(signal.entry)} />
-        <Cell label="Stop loss" value={fmtPrice(signal.stopLoss)} tone="bad" />
-        <Cell label="Take profit" value={fmtPrice(signal.takeProfit)} tone="good" />
+      {/* Levels: one tidy row, no wrapping */}
+      <div className="grid grid-cols-3 divide-x divide-border rounded-lg border bg-muted/20 py-2">
+        <Level label="Entry" value={fmtPriceShort(signal.entry)} />
+        <Level label="Stop loss" value={fmtPriceShort(signal.stopLoss)} tone="bad" />
+        <Level label="Take profit" value={fmtPriceShort(signal.takeProfit)} tone="good" />
+      </div>
+      <div className="-mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span className="truncate font-mono">
+          Zona {fmtPriceShort(signal.entryZone[0])}–{fmtPriceShort(signal.entryZone[1])}
+        </span>
+        <span className="shrink-0" title="Pengelolaan: floating +1,5R SL ke breakeven, +2R SL ke +0,5R">
+          BE {fmtPriceShort(signal.breakevenAt)} · +0,5R {fmtPriceShort(signal.lockHalfRAt)}
+        </span>
       </div>
 
-      <div className="rounded-lg border bg-muted/20 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-        Pengelolaan: floating +1,5R (harga {fmtPrice(signal.breakevenAt)}) SL → breakeven · +2R (
-        {fmtPrice(signal.lockHalfRAt)}) SL → +0,5R
-      </div>
-
-      <ul className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">
-        {signal.reasons.slice(0, 3).map((r, i) => (
-          <li key={i}>· {r}</li>
-        ))}
-      </ul>
+      {/* Reasons: one line, rest expandable */}
+      <details className="group text-[11px] leading-relaxed text-muted-foreground">
+        <summary className="cursor-pointer list-none truncate marker:hidden [&::-webkit-details-marker]:hidden">
+          {signal.reasons[0]}
+          <span className="ml-1 text-primary/80 group-open:hidden">detail</span>
+        </summary>
+        <ul className="mt-1 space-y-0.5">
+          {signal.reasons.slice(1, 3).map((r, i) => (
+            <li key={i}>· {r}</li>
+          ))}
+          <li>
+            · Pengelolaan: +1,5R (harga {fmtPriceShort(signal.breakevenAt)}) SL → breakeven · +2R (
+            {fmtPriceShort(signal.lockHalfRAt)}) SL → +0,5R
+          </li>
+        </ul>
+      </details>
 
       <button
         disabled={disabled}
@@ -126,7 +161,7 @@ export default function NexetroSignalCard({
               : 'Pasang limit order + SL/TP di Binance'
         }
         className={cn(
-          'mt-auto inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition',
+          'mt-auto inline-flex h-9 items-center justify-center gap-2 rounded-lg text-[13px] font-semibold transition',
           disabled
             ? 'cursor-not-allowed border bg-muted/30 text-muted-foreground'
             : long
@@ -134,39 +169,34 @@ export default function NexetroSignalCard({
               : 'bg-rose-500 text-white hover:bg-rose-400'
         )}
       >
-        {!authed ? <Lock className="h-4 w-4" /> : <Zap className="h-4 w-4" />}
+        {!authed ? <Lock className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
         {!authed ? 'Pasang posisi · login dulu' : 'Pasang posisi 1 klik'}
       </button>
     </Card>
   )
 }
 
-function Cell({
+function Level({
   label,
   value,
   tone,
-  accent,
-  pulse,
 }: {
   label: string
   value: string
   tone?: 'good' | 'bad'
-  accent?: boolean
-  pulse?: boolean
 }) {
   return (
-    <div className="rounded-lg border bg-muted/20 px-1.5 py-2">
-      <div className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-        {pulse && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />}
+    <div className="min-w-0 px-2 text-center">
+      <div className="truncate text-[10px] uppercase tracking-wide text-muted-foreground">
         {label}
       </div>
       <div
         className={cn(
-          'mt-0.5 break-all font-mono text-xs font-semibold sm:text-[13px]',
-          accent && 'text-primary',
+          'truncate font-mono text-[13px] font-semibold',
           tone === 'good' && 'text-emerald-400',
           tone === 'bad' && 'text-rose-400'
         )}
+        title={value}
       >
         {value}
       </div>

@@ -1,13 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import {
   Activity,
   ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
-  Gem,
-  LayoutDashboard,
+  FlaskConical,
   Radio,
   RefreshCw,
   Search,
@@ -16,20 +16,12 @@ import { Card, CardContent } from '@/components/ui/card'
 import LoginModal from '@/components/auth/LoginModal'
 import NexetroSignalCard from './NexetroSignalCard'
 import PlaceOrderModal from './PlaceOrderModal'
-import SimulationPanel from './SimulationPanel'
-import { useLiveMarks } from '@/hooks/useMarkPrices'
+import AppHeader from './AppHeader'
+import { useSimulation } from '@/hooks/useSimulation'
 import { useSession } from '@/hooks/useSession'
 import { binanceFetch } from '@/lib/binance'
 import { cn } from '@/lib/utils'
-import {
-  advanceSim,
-  refreshStatus,
-  simFromSignal,
-  type NexetroSignal,
-  type SimTrade,
-} from '@/lib/nexetro'
-
-const SIM_KEY = 'nexetro-sim-v1'
+import { refreshStatus, simStats, type NexetroSignal } from '@/lib/nexetro'
 
 interface BoardData {
   signals: NexetroSignal[]
@@ -56,9 +48,7 @@ export default function SignalsHome() {
   const [sort, setSort] = useState<SortKey>('score')
   const [loginOpen, setLoginOpen] = useState(false)
   const [placing, setPlacing] = useState<NexetroSignal | null>(null)
-  const [sim, setSim] = useState<SimTrade[]>([])
   const [now, setNow] = useState(Date.now())
-  const simLoaded = useRef(false)
 
   const load = useCallback(async (forceScan = false) => {
     setLoading(true)
@@ -112,62 +102,10 @@ export default function SignalsHome() {
     return () => clearInterval(t)
   }, [])
 
-  // Simulation persistence (browser-local, works without login).
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(SIM_KEY)
-      if (raw) setSim(JSON.parse(raw))
-    } catch {
-      /* ignore */
-    }
-    simLoaded.current = true
-  }, [])
-
-  useEffect(() => {
-    if (!data || !simLoaded.current) return
-    setSim((prev) => {
-      const known = new Set(prev.map((t) => t.id))
-      const fresh = data.signals.map(simFromSignal).filter((t) => !known.has(t.id))
-      return fresh.length ? [...fresh, ...prev].slice(0, 200) : prev
-    })
-  }, [data])
-
-  const symbols = useMemo(() => {
-    const set = new Set<string>()
-    data?.signals.forEach((s) => set.add(s.symbol))
-    sim.forEach((t) => {
-      if (!t.closedAt) set.add(t.symbol)
-    })
-    return Array.from(set)
-  }, [data, sim])
-
-  const { marks, lastTickAt, connected } = useLiveMarks(symbols)
+  const boardSignals = useMemo(() => data?.signals ?? [], [data])
+  const { sim, marks, lastTickAt, connected } = useSimulation(boardSignals)
   const stale = !connected || !lastTickAt || now - lastTickAt > 10_000
-
-  useEffect(() => {
-    if (!Object.keys(marks).length) return
-    setSim((prev) => {
-      let changed = false
-      const next = prev.map((t) => {
-        const price = marks[t.symbol]
-        if (price === undefined || t.closedAt) return t
-        const advanced = advanceSim(t, price, Date.now())
-        if (advanced !== t) changed = true
-        return advanced
-      })
-      return changed ? next : prev
-    })
-  }, [marks])
-
-  useEffect(() => {
-    if (simLoaded.current) {
-      try {
-        localStorage.setItem(SIM_KEY, JSON.stringify(sim))
-      } catch {
-        /* ignore */
-      }
-    }
-  }, [sim])
+  const stats = simStats(sim)
 
   const signals = useMemo(() => {
     const list = (data?.signals ?? []).map((s) => ({
@@ -201,77 +139,34 @@ export default function SignalsHome() {
   }
 
   return (
-    <main className="relative z-10 mx-auto min-h-screen max-w-[1500px] space-y-5 px-3 py-6 sm:px-4 sm:py-8 lg:px-6 lg:py-10">
-      <header className="flex flex-col gap-3 rounded-2xl border bg-black/40 p-3 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="orange-glow grid h-11 w-11 place-items-center rounded-xl border border-primary/70 bg-primary/10 text-primary">
-            <Gem className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold tracking-wide sm:text-lg">
-              FUTURES<span className="text-primary">DESK</span>
-              <span className="ml-2 text-muted-foreground">Sinyal Nexetro</span>
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Setup tren 4h + pullback semua pair USDT-M · update sinyal tiap 2 jam · harga
-              realtime
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={cn(
-              'inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-xs font-medium',
-              stale
-                ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-            )}
-            title={lastTickAt ? `Tick terakhir ${new Date(lastTickAt).toLocaleTimeString()}` : ''}
-          >
-            <span
-              className={cn(
-                'h-2 w-2 rounded-full',
-                stale ? 'bg-rose-400' : 'animate-pulse bg-emerald-400'
-              )}
-            />
-            {stale
-              ? `Harga stale${lastTickAt ? ` · tick ${new Date(lastTickAt).toLocaleTimeString()}` : ''}`
-              : `Live · ${lastTickAt ? new Date(lastTickAt).toLocaleTimeString() : ''}`}
-          </span>
-          <button
-            onClick={() => load(true)}
-            disabled={loading}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition hover:border-primary/50 disabled:opacity-50"
-          >
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
-            Scan ulang
-          </button>
-          {ready &&
-            (authed ? (
-              <button
-                onClick={clear}
-                className="inline-flex h-10 items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-medium text-emerald-300"
-                title="API Binance terhubung. Klik untuk putuskan sesi."
-              >
-                API terhubung
-              </button>
-            ) : (
-              <button
-                onClick={() => setLoginOpen(true)}
-                className="inline-flex h-10 items-center rounded-lg border border-primary/40 bg-primary/10 px-3 text-sm font-medium text-primary transition hover:bg-primary/20"
-              >
-                Login / connect API
-              </button>
-            ))}
-          <Link
-            href="/dashboard"
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition hover:border-primary/50"
-          >
-            <LayoutDashboard className="h-4 w-4" />
-            Dashboard akun
-          </Link>
-        </div>
-      </header>
+    <main className="relative z-10 mx-auto min-h-screen max-w-[1500px] space-y-4 px-3 py-5 sm:px-4 sm:py-6 lg:px-6">
+      <AppHeader active="sinyal" stale={stale} lastTickAt={lastTickAt}>
+        <button
+          onClick={() => load(true)}
+          disabled={loading}
+          className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[13px] font-medium transition hover:border-primary/50 disabled:opacity-50"
+        >
+          <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+          Scan ulang
+        </button>
+        {ready &&
+          (authed ? (
+            <button
+              onClick={clear}
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[13px] font-medium text-emerald-300"
+              title="API Binance terhubung. Klik untuk putuskan sesi."
+            >
+              API terhubung
+            </button>
+          ) : (
+            <button
+              onClick={() => setLoginOpen(true)}
+              className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border border-primary/40 bg-primary/10 px-2.5 text-[13px] font-medium text-primary transition hover:bg-primary/20"
+            >
+              Login / connect API
+            </button>
+          ))}
+      </AppHeader>
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat icon={<Radio />} label="Pair dipindai" value={data ? String(data.universe) : '—'} />
@@ -294,7 +189,29 @@ export default function SignalsHome() {
         />
       </section>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <Link
+        href="/simulasi"
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border bg-card/60 px-3.5 py-2.5 text-[13px] transition hover:border-primary/50"
+      >
+        <span className="inline-flex items-center gap-1.5 font-semibold">
+          <FlaskConical className="h-4 w-4 text-primary" />
+          Simulasi Live
+        </span>
+        <span className="text-muted-foreground">
+          {stats.closed} trade · winrate {stats.closed ? `${stats.winrate.toFixed(0)}%` : '—'} ·
+          total{' '}
+          <span className={stats.totalR >= 0 ? 'font-semibold text-emerald-400' : 'font-semibold text-rose-400'}>
+            {stats.totalR >= 0 ? '+' : ''}
+            {stats.totalR.toFixed(2)}R
+          </span>{' '}
+          · jalan {stats.running} · menunggu fill {stats.waiting}
+        </span>
+        <span className="ml-auto inline-flex items-center gap-1 font-medium text-primary">
+          Buka simulasi <ArrowRight className="h-3.5 w-3.5" />
+        </span>
+      </Link>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         <span>
           {data
             ? `Update sinyal terakhir ${new Date(data.updatedAt).toLocaleString('id-ID')} · ${data.sourceLabel} · shortlist likuid ${data.shortlisted} pair`
@@ -303,8 +220,11 @@ export default function SignalsHome() {
               : 'Belum ada data sinyal'}
         </span>
         {ingestProtected === false && (
-          <span className="text-amber-300">
-            Peringatan: ingest sinyal terbuka (SIGNAL_INGEST_TOKEN belum di-set di server).
+          <span
+            className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-300"
+            title="Set SIGNAL_INGEST_TOKEN di server untuk melindungi jalur kirim sinyal"
+          >
+            Ingest terbuka · token belum di-set
           </span>
         )}
         {data?.error && <span className="text-amber-300">{data.error}</span>}
@@ -316,8 +236,7 @@ export default function SignalsHome() {
         </div>
       )}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[1fr_380px]">
-        <div className="space-y-4">
+      <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex gap-1 rounded-xl border bg-card/60 p-1">
               {(
@@ -335,7 +254,7 @@ export default function SignalsHome() {
             <div className="inline-flex gap-1 rounded-xl border bg-card/60 p-1">
               {(
                 [
-                  ['all', 'Semua status'],
+                  ['all', 'Semua'],
                   ['ready', 'Siap'],
                   ['waiting', 'Menunggu'],
                 ] as [StatusFilter, string][]
@@ -366,7 +285,7 @@ export default function SignalsHome() {
           </div>
 
           {signals.length ? (
-            <section className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {signals.map((s) => (
                 <NexetroSignalCard
                   key={s.id}
@@ -384,9 +303,6 @@ export default function SignalsHome() {
                 : 'Tidak ada setup searah tren 4h dengan RR ≥ 2 saat ini. Lebih baik kosong daripada memaksakan counter-trend.'}
             </div>
           )}
-        </div>
-
-        <SimulationPanel trades={sim} marks={marks} onReset={() => setSim([])} />
       </div>
 
       <LoginModal open={loginOpen} onSubmit={handleLogin} />
