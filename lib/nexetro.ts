@@ -7,7 +7,10 @@
  * - Entry is a pullback into a zone near EMA9/EMA50, never chasing an
  *   extended price. Status: ready (price in zone), waiting (zone + distance),
  *   expired (price passed TP without fill, thesis broken, or age > 24h).
- * - Structural SL beyond the swing/invalidation zone, TP at the next
+ * - Structural SL beyond the swing/invalidation zone, but never closer
+ *   than 0.5xATR(4h) to entry (a swing hugging the entry would be noise
+ *   and inflate RR absurdly; the SL is widened to that minimum and RR
+ *   recomputed, dropping the signal if RR falls below 2). TP at the next
  *   structure level, RR >= 2 or it is not a signal.
  * - Safety filters: liquid pairs only (24h quote volume + open interest),
  *   tight spread, non-extreme funding, no double-digit 24h pump/dump.
@@ -90,6 +93,8 @@ export const NEXETRO_FILTERS = {
   maxAbsFunding: 0.001,
   maxSpreadBps: 8,
   minRR: 2,
+  /** minimum entry->SL distance as a multiple of ATR(4h) */
+  minSlAtrMultiple: 0.5,
   maxAgeMs: 24 * 60 * 60 * 1000,
 } as const
 
@@ -220,6 +225,16 @@ export function evaluatePair(
     // Use the swing when it is on the correct side and within 3 ATR of entry.
     if (dir * (entry - swingSl) > 0 && Math.abs(entry - swingSl) <= 3 * a) stopLoss = swingSl
   }
+  // Minimum breathing room: a structural SL closer than 0.5xATR(4h) sits
+  // inside normal noise (e.g. CAPUSDT 16 Dec: SL 0.19% from entry, RR
+  // 17.9). Widen it to the minimum on the invalidation side; RR below is
+  // recomputed from the widened risk and the signal drops if RR < 2.
+  const minRisk = NEXETRO_FILTERS.minSlAtrMultiple * a
+  let slWidened = false
+  if (Math.abs(entry - stopLoss) < minRisk) {
+    stopLoss = entry - dir * minRisk
+    slWidened = true
+  }
   const risk = Math.abs(entry - stopLoss)
   if (!(risk > 0) || risk > 3.5 * a) return null
 
@@ -266,6 +281,9 @@ export function evaluatePair(
       ? 'Harga sudah di zona pullback EMA9/EMA50'
       : `Menunggu pullback ke zona (${fmtPct(distanceToZonePct)} dari harga)`,
     tpNote,
+    ...(slWidened
+      ? ['SL struktural terlalu dekat entry, dilebarkan ke minimum 0,5×ATR(4h)']
+      : []),
     `Volume 24h $${(market.quoteVolume / 1e6).toFixed(0)}jt · funding ${fmtPct(market.fundingRate * 100)}`,
   ]
 

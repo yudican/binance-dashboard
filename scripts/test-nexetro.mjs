@@ -30,7 +30,7 @@ function check(name, fn) {
 }
 
 /** Synthetic 4h candles: steady trend with swing waves. */
-function makeCandles({ start = 100, drift = 0.35, wave = 2.2, n = 260 }) {
+function makeCandles({ start = 100, drift = 0.35, wave = 2.2, n = 260, wick = 0.5 }) {
   const candles = []
   for (let i = 0; i < n; i++) {
     const mid = start + drift * i + Math.sin(i / 6) * wave
@@ -39,8 +39,8 @@ function makeCandles({ start = 100, drift = 0.35, wave = 2.2, n = 260 }) {
     candles.push({
       openTime: i * 4 * 3600_000,
       open,
-      high: Math.max(open, close) + 0.5,
-      low: Math.min(open, close) - 0.5,
+      high: Math.max(open, close) + wick,
+      low: Math.min(open, close) - wick,
       close,
       volume: 1000,
     })
@@ -84,6 +84,39 @@ check('downtrend menghasilkan sinyal SHORT', () => {
   assert.equal(s.side, 'SHORT')
   assert.ok(s.takeProfit < s.entry && s.entry < s.stopLoss)
   assert.ok(s.rr >= 2)
+})
+
+check('SL struktural menempel entry dilebarkan ke minimum 0,5xATR, RR wajar', () => {
+  // CAPUSDT-like: last swing low sits right under the entry, so the raw
+  // structural SL is only ~0.04xATR away and RR would print ~58.
+  const candles = makeCandles({ wave: 4, wick: 1.5 })
+  const a = N.atr(candles)
+  const s = N.evaluatePair({ ...liquid, price: candles.at(-1).close * 0.97 }, candles, 1_000_000)
+  assert.ok(s, 'signal expected')
+  const risk = Math.abs(s.entry - s.stopLoss)
+  assert.ok(Math.abs(risk - 0.5 * a) < 1e-9, `risk ${risk} vs 0.5xATR ${0.5 * a}`)
+  assert.ok(s.rr >= 2 && s.rr < 10, `rr ${s.rr} harus masuk akal, bukan puluhan`)
+  assert.ok(s.reasons.some((r) => r.includes('0,5×ATR')), 'alasan pelebaran SL tampil')
+  // Mirror (SHORT) obeys the same minimum.
+  const mirrored = candles.map((c) => ({
+    ...c,
+    open: 400 - c.open,
+    close: 400 - c.close,
+    high: 400 - c.low,
+    low: 400 - c.high,
+  }))
+  const ms = N.evaluatePair(
+    { ...liquid, price: mirrored.at(-1).close * 1.03 },
+    mirrored,
+    1_000_000
+  )
+  if (ms) assert.ok(Math.abs(ms.entry - ms.stopLoss) >= 0.5 * a - 1e-9)
+  // A normal signal (structural SL already beyond the minimum) is untouched.
+  const normal = makeCandles({})
+  const ns = N.evaluatePair({ ...liquid, price: normal.at(-1).close }, normal, 1_000_000)
+  assert.ok(ns)
+  assert.ok(Math.abs(ns.entry - ns.stopLoss) > 0.5 * N.atr(normal))
+  assert.ok(!ns.reasons.some((r) => r.includes('0,5×ATR')))
 })
 
 check('filter keamanan membuang pair illiquid/pump/funding ekstrem', () => {

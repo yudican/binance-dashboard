@@ -2,7 +2,9 @@
 
 Halaman utama `/` menampilkan sinyal gaya Nexetro (setup yang dipakai di
 challenge): tren 4h EMA9/50/200 + struktur swing, entry pullback ke zona
-EMA9/EMA50 searah tren, SL struktural, TP struktur berikutnya, RR minimal 2.
+EMA9/EMA50 searah tren, SL struktural dengan jarak minimum 0,5×ATR(4h) dari
+entry (SL yang menempel entry dilebarkan ke minimum itu lalu RR dihitung
+ulang; RR < 2 sinyal dibuang), TP struktur berikutnya, RR minimal 2.
 Counter-trend tidak dijadikan sinyal.
 
 ## Alur update tiap 2 jam
