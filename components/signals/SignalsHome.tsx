@@ -50,42 +50,30 @@ export default function SignalsHome() {
   const [placing, setPlacing] = useState<NexetroSignal | null>(null)
   const [now, setNow] = useState(Date.now())
 
-  const load = useCallback(async (forceScan = false) => {
+  // Setup disiapkan Muse tiap 2 jam dan di-push sebagai snapshot.
+  // Load/refresh HANYA membaca snapshot itu — tidak pernah memicu scan,
+  // termasuk saat snapshot kosong (tampil empty state jujur).
+  const load = useCallback(async () => {
     setLoading(true)
     setLoadError(null)
     try {
-      if (!forceScan) {
-        const res = await fetch('/api/signals', { cache: 'no-store' })
-        const json = await res.json()
-        setIngestProtected(Boolean(json.ingestProtected))
-        if (json.nexetro?.signals?.length) {
-          setData({
-            signals: json.nexetro.signals,
-            updatedAt: json.nexetro.updatedAt,
-            universe: json.nexetro.universe,
-            shortlisted: json.nexetro.shortlisted,
-            sourceLabel:
-              json.nexetro.source === 'okx-fallback'
-                ? 'Push cron 2 jam · data OKX (Binance geo-block)'
-                : 'Push cron 2 jam · data Binance',
-          })
-          return
-        }
-      }
-      const res = await fetch(`/api/scan${forceScan ? '?force=1' : ''}`, { cache: 'no-store' })
+      const res = await fetch('/api/signals', { cache: 'no-store' })
       const json = await res.json()
-      if (!res.ok) throw new Error(json.error || `Scan gagal (${res.status})`)
-      setData({
-        signals: json.signals,
-        updatedAt: json.scannedAt,
-        universe: json.universe,
-        shortlisted: json.shortlisted,
-        sourceLabel:
-          json.source === 'okx-fallback'
-            ? 'Scan live · data OKX (Binance geo-block di server)'
-            : 'Scan live · data Binance',
-        error: json.error,
-      })
+      setIngestProtected(Boolean(json.ingestProtected))
+      if (json.nexetro?.signals?.length) {
+        setData({
+          signals: json.nexetro.signals,
+          updatedAt: json.nexetro.updatedAt,
+          universe: json.nexetro.universe,
+          shortlisted: json.nexetro.shortlisted,
+          sourceLabel:
+            json.nexetro.source === 'okx-fallback'
+              ? 'Update Muse tiap 2 jam · data OKX (Binance geo-block)'
+              : 'Update Muse tiap 2 jam · data Binance',
+        })
+      } else {
+        setData(null)
+      }
     } catch (e: any) {
       setLoadError(e?.message || 'Gagal memuat sinyal')
     } finally {
@@ -142,12 +130,13 @@ export default function SignalsHome() {
     <main className="relative z-10 mx-auto min-h-screen max-w-[1500px] space-y-4 px-3 py-5 sm:px-4 sm:py-6 lg:px-6">
       <AppHeader active="sinyal" stale={stale} lastTickAt={lastTickAt}>
         <button
-          onClick={() => load(true)}
+          onClick={() => load()}
           disabled={loading}
+          title="Muat ulang snapshot sinyal terakhir dari Muse (tidak scan ulang)"
           className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[13px] font-medium transition hover:border-primary/50 disabled:opacity-50"
         >
           <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-          Scan ulang
+          Muat ulang
         </button>
         {ready &&
           (authed ? (
@@ -299,8 +288,10 @@ export default function SignalsHome() {
           ) : (
             <div className="grid place-items-center rounded-xl border bg-muted/20 px-4 py-20 text-center text-sm text-muted-foreground">
               {loading
-                ? 'Memindai semua pair…'
-                : 'Tidak ada setup searah tren 4h dengan RR ≥ 2 saat ini. Lebih baik kosong daripada memaksakan counter-trend.'}
+                ? 'Memuat update sinyal terakhir…'
+                : !data
+                  ? 'Belum ada update sinyal. Setup disiapkan Muse tiap 2 jam, update berikutnya akan tampil di sini.'
+                  : 'Tidak ada setup searah tren 4h dengan RR ≥ 2 pada update terakhir. Lebih baik kosong daripada memaksakan counter-trend.'}
             </div>
           )}
       </div>

@@ -71,8 +71,9 @@ floating %/R, status, winrate, total R.
 
 Snapshot sinyal disimpan di `/tmp/nexetro-signals.json` (pola store existing).
 Di Vercel filesystem itu ephemeral per instance: sinyal bisa hilang saat
-instance berganti/cold start. Cron 2 jam mengisi ulang; board juga bisa
-scan live langsung (`/api/scan`) bila snapshot kosong. Untuk persistensi
+instance berganti/cold start. Cron 2 jam mengisi ulang. Board TIDAK pernah scan sendiri saat
+load/refresh — snapshot kosong menampilkan empty state menunggu update
+berikutnya; `/api/scan` hanya dipanggil cron Muse. Untuk persistensi
 sungguhan, pindahkan store ke database/KV.
 
 ## Verifikasi
