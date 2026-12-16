@@ -50,7 +50,7 @@ export default function SignalsHome() {
   const [placing, setPlacing] = useState<NexetroSignal | null>(null)
   const [now, setNow] = useState(Date.now())
 
-  // Setup disiapkan Muse tiap 2 jam dan di-push sebagai snapshot.
+  // Setup disiapkan tiap 2 jam dan di-push sebagai snapshot.
   // Load/refresh HANYA membaca snapshot itu — tidak pernah memicu scan,
   // termasuk saat snapshot kosong (tampil empty state jujur).
   const load = useCallback(async () => {
@@ -68,8 +68,8 @@ export default function SignalsHome() {
           shortlisted: json.nexetro.shortlisted,
           sourceLabel:
             json.nexetro.source === 'okx-fallback'
-              ? 'Update Muse tiap 2 jam · data OKX (Binance geo-block)'
-              : 'Update Muse tiap 2 jam · data Binance',
+              ? 'Update setup tiap 2 jam · data OKX (Binance geo-block)'
+              : 'Update setup tiap 2 jam · data Binance',
         })
       } else {
         setData(null)
@@ -132,7 +132,7 @@ export default function SignalsHome() {
         <button
           onClick={() => load()}
           disabled={loading}
-          title="Muat ulang snapshot sinyal terakhir dari Muse (tidak scan ulang)"
+          title="Muat ulang snapshot sinyal terakhir (tidak scan ulang)"
           className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[13px] font-medium transition hover:border-primary/50 disabled:opacity-50"
         >
           <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
@@ -290,7 +290,7 @@ export default function SignalsHome() {
               {loading
                 ? 'Memuat update sinyal terakhir…'
                 : !data
-                  ? 'Belum ada update sinyal. Setup disiapkan Muse tiap 2 jam, update berikutnya akan tampil di sini.'
+                  ? 'Belum ada update sinyal. Setup baru disiapkan tiap 2 jam, update berikutnya akan tampil di sini.'
                   : 'Tidak ada setup searah tren 4h dengan RR ≥ 2 pada update terakhir. Lebih baik kosong daripada memaksakan counter-trend.'}
             </div>
           )}
