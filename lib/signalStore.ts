@@ -198,3 +198,67 @@ function validate(b: any): SignalInput {
     timeframe: str('timeframe'),
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Nexetro batch ingest (cron pushes a fresh scan snapshot)            */
+/* ------------------------------------------------------------------ */
+
+import type { NexetroSignal } from './nexetro'
+
+const NEXETRO_FILE = '/tmp/nexetro-signals.json'
+
+export interface NexetroSnapshot {
+  updatedAt: number
+  scannedAt: number
+  universe: number
+  shortlisted: number
+  source: string
+  signals: NexetroSignal[]
+}
+
+export async function getNexetroSnapshot(): Promise<NexetroSnapshot | null> {
+  try {
+    const txt = await fs.readFile(NEXETRO_FILE, 'utf8')
+    const data = JSON.parse(txt)
+    if (!data || !Array.isArray(data.signals)) return null
+    return data as NexetroSnapshot
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Replace the whole Nexetro snapshot with a fresh scan batch. Signals from
+ * the previous batch that are absent now are gone (no longer valid setups),
+ * which is the intended "batal/dihapus" behaviour for the 30-minute cron.
+ */
+export async function putNexetroSnapshot(input: unknown): Promise<NexetroSnapshot> {
+  const b: any = input
+  if (!b || typeof b !== 'object' || !Array.isArray(b.signals))
+    throw new ValidationError('Body must be { signals: [...] }')
+  const signals = b.signals.map((s: any, i: number) => validateNexetroSignal(s, i))
+  const snapshot: NexetroSnapshot = {
+    updatedAt: Date.now(),
+    scannedAt: typeof b.scannedAt === 'number' ? b.scannedAt : Date.now(),
+    universe: typeof b.universe === 'number' ? b.universe : 0,
+    shortlisted: typeof b.shortlisted === 'number' ? b.shortlisted : signals.length,
+    source: typeof b.source === 'string' ? b.source : 'cron',
+    signals,
+  }
+  await fs.mkdir(path.dirname(NEXETRO_FILE), { recursive: true })
+  await fs.writeFile(NEXETRO_FILE, JSON.stringify(snapshot), 'utf8')
+  return snapshot
+}
+
+function validateNexetroSignal(s: any, i: number): NexetroSignal {
+  const bad = (k: string) => new ValidationError(`signals[${i}].${k} tidak valid`)
+  if (!s || typeof s !== 'object') throw bad('(objek)')
+  if (typeof s.symbol !== 'string' || !/^[A-Z0-9]+USDT$/.test(s.symbol)) throw bad('symbol')
+  if (!['LONG', 'SHORT'].includes(s.side)) throw bad('side')
+  for (const k of ['entry', 'stopLoss', 'takeProfit', 'rr', 'price', 'score']) {
+    if (typeof s[k] !== 'number' || !isFinite(s[k])) throw bad(k)
+  }
+  if (!Array.isArray(s.entryZone) || s.entryZone.length !== 2) throw bad('entryZone')
+  if (s.rr < 2) throw new ValidationError(`signals[${i}].rr di bawah 2, bukan sinyal Nexetro`)
+  return s as NexetroSignal
+}
