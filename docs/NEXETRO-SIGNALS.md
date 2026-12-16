@@ -15,9 +15,13 @@ Counter-trend tidak dijadikan sinyal.
    pair USDT-M perpetual: shortlist likuid (volume 24h ≥ $15jt, |perubahan
    24h| ≤ 12%, |funding| ≤ 0,1%, spread ≤ 8 bps, maks 60 pair) lalu klines
    4h + open interest hanya untuk shortlist. Hasil scan di-cache ±5 menit.
-3. Script `POST {DASHBOARD_URL}/api/signals` dengan snapshot batch.
-   Sinyal lama yang tidak ada di batch baru terhapus (setup tidak lagi
-   layak). Board menampilkan jam update terakhir + sumbernya.
+3. Script menulis snapshot ke `data/signals-snapshot.json` di repo, lalu
+   commit + push file itu saja. Vercel auto-deploy (±1 menit) dan board
+   membaca snapshot ter-bundle dari file tersebut — semua instance membaca
+   data yang sama. Sinyal lama yang tidak ada di snapshot baru hilang dari
+   board (setup tidak lagi layak). Board menampilkan jam update terakhir +
+   sumbernya. Jalur POST ingest ditutup (405): tidak ada jalur tulis publik
+   dan tidak ada token yang perlu di-set.
 
 Harga di board/kartu dan simulasi **realtime terus** lewat mark price stream
 (`/api/marks`, websocket Binance dengan fallback Bybit), bukan harga saat
@@ -39,10 +43,10 @@ ke Binance. Base URL bisa diatur via env `BINANCE_FAPI_BASE` / `OKX_API_BASE`.
 
 | Env | Di mana | Fungsi |
 | --- | --- | --- |
-| `SIGNAL_INGEST_TOKEN` | Vercel + cron Muse | Bila ter-set, `POST /api/signals` wajib header `Authorization: Bearer <token>`. Bila belum, ingest terbuka dan UI menampilkan peringatan. |
 | `DASHBOARD_URL` | cron Muse | Default `https://binance-dashboard-chi.vercel.app`. |
 
-Tidak ada token yang di-hardcode di repo.
+Tidak ada token ingest: update setup lewat commit snapshot ke repo oleh
+cron, `POST /api/signals` ditutup (405).
 
 ## Pasang posisi 1 klik
 
@@ -67,14 +71,14 @@ trade sebelumnya selesai. Data lama yang terlanjur duplikat di-dedupe saat
 load (riwayat selesai dipertahankan). Halaman `/simulasi` menampilkan
 floating %/R, status, winrate, total R.
 
-## Batasan store /tmp di Vercel
+## Persistensi snapshot
 
-Snapshot sinyal disimpan di `/tmp/nexetro-signals.json` (pola store existing).
-Di Vercel filesystem itu ephemeral per instance: sinyal bisa hilang saat
-instance berganti/cold start. Cron 2 jam mengisi ulang. Board TIDAK pernah scan sendiri saat
-load/refresh — snapshot kosong menampilkan empty state menunggu update
-berikutnya; `/api/scan` hanya dipanggil cron Muse. Untuk persistensi
-sungguhan, pindahkan store ke database/KV.
+Snapshot sinyal disimpan sebagai file repo `data/signals-snapshot.json`,
+ter-bundle saat build, jadi persisten dan sama di semua instance Vercel.
+(Cara lama POST ke store `/tmp` di Vercel terbukti hilang antar-instance:
+snapshot 6 sinyal lenyap semenit setelah tersimpan.) Konsekuensinya tiap
+update 2 jam adalah satu commit + deploy Vercel ±1 menit. Board TIDAK
+pernah scan sendiri saat load/refresh; `/api/scan` hanya dipanggil cron.
 
 ## Verifikasi
 

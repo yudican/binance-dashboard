@@ -1,45 +1,70 @@
 #!/usr/bin/env node
 /**
- * Cron 2 jam: siapkan setup Nexetro dan kirim ke dashboard ter-deploy.
+ * Update setup tiap 2 jam: scan -> snapshot file repo -> commit + push.
+ *
+ * Kenapa file repo, bukan POST ke dashboard: store /tmp di Vercel ephemeral
+ * antar-instance, snapshot hasil POST bisa hilang semenit kemudian dan board
+ * tampil kosong. Snapshot disimpan di data/signals-snapshot.json, ter-bundle
+ * saat build, jadi semua instance Vercel membaca data yang sama. Push memicu
+ * Vercel auto-deploy (±1 menit), board terisi setup terbaru sesudahnya.
  *
  * Cara kerja (satu modul logika, tidak ada duplikasi):
- *   1. GET  {DASHBOARD_URL}/api/scan?force=1  -> mesin sinyal yang sama
- *      (lib/nexetro.ts + lib/scan.ts) berjalan server-side di dashboard:
- *      scan semua pair USDT-M perpetual Binance, fallback OKX bila Binance
- *      geo-block di lokasi server.
- *   2. POST {DASHBOARD_URL}/api/signals       -> snapshot batch menggantikan
- *      sinyal sebelumnya; setup yang tidak lagi layak hilang dari board.
+ *   1. GET {DASHBOARD_URL}/api/scan?force=1 -> mesin sinyal yang sama
+ *      (lib/nexetro.ts + lib/scan.ts) berjalan server-side di dashboard
+ *      ter-deploy (VM cron kena geo-block Binance, server Vercel tidak).
+ *   2. Tulis snapshot ke data/signals-snapshot.json.
+ *   3. git add file itu saja + commit + push. Gagal push = exit non-zero,
+ *      dilaporkan jujur, tidak ada klaim sukses.
  *
  * Env:
- *   DASHBOARD_URL        default https://binance-dashboard-chi.vercel.app
- *   SIGNAL_INGEST_TOKEN  bila ter-set di Vercel, wajib sama di sini
+ *   DASHBOARD_URL  default https://binance-dashboard-chi.vercel.app
  *
  * Pakai:
- *   node scripts/scan-and-push.mjs            # scan + push
- *   node scripts/scan-and-push.mjs --dry-run  # scan + cetak payload, tanpa POST
+ *   node scripts/scan-and-push.mjs              # scan + tulis + commit + push
+ *   node scripts/scan-and-push.mjs --write-only # scan + tulis file saja
+ *   node scripts/scan-and-push.mjs --dry-run    # scan + cetak, tanpa tulis
  */
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 const args = process.argv.slice(2)
 const dryRun = args.includes('--dry-run')
+const writeOnly = args.includes('--write-only')
 const urlArg = args.find((a) => a.startsWith('--url='))?.slice('--url='.length)
 const base = (urlArg || process.env.DASHBOARD_URL || 'https://binance-dashboard-chi.vercel.app')
   .replace(/\/$/, '')
-const token = process.env.SIGNAL_INGEST_TOKEN || ''
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const snapshotRel = 'data/signals-snapshot.json'
+const snapshotPath = path.join(repoRoot, snapshotRel)
+
+function git(...gitArgs) {
+  return execFileSync('git', gitArgs, { cwd: repoRoot, encoding: 'utf8' }).trim()
+}
 
 async function main() {
+  if (!dryRun && !writeOnly) {
+    const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+    git('pull', '--rebase', 'origin', branch)
+  }
+
   const scanRes = await fetch(`${base}/api/scan?force=1`, {
     headers: { 'User-Agent': 'nexetro-cron/scan-and-push' },
   })
   const scan = await scanRes.json().catch(() => null)
-  if (!scanRes.ok || !scan) {
+  if (!scanRes.ok || !scan || !Array.isArray(scan.signals)) {
     throw new Error(`Scan gagal (${scanRes.status}): ${scan?.error || 'respons tidak valid'}`)
   }
 
-  const payload = {
-    signals: scan.signals,
-    scannedAt: scan.scannedAt,
+  const snapshot = {
+    updatedAt: Date.now(),
+    scannedAt: typeof scan.scannedAt === 'number' ? scan.scannedAt : Date.now(),
     universe: scan.universe,
     shortlisted: scan.shortlisted,
     source: scan.source,
+    signals: scan.signals,
   }
 
   const ready = scan.signals.filter((s) => s.status === 'ready').length
@@ -57,27 +82,31 @@ async function main() {
   if (scan.error) console.log(`  catatan sumber: ${scan.error}`)
 
   if (dryRun) {
-    console.log('--dry-run: payload tidak dikirim.')
-    console.log(JSON.stringify(payload, null, 2))
+    console.log('--dry-run: snapshot tidak ditulis.')
+    console.log(JSON.stringify(snapshot, null, 2))
     return
   }
 
-  const res = await fetch(`${base}/api/signals`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => null)
-  if (!res.ok) {
-    throw new Error(`Ingest gagal (${res.status}): ${data?.error || 'respons tidak valid'}`)
+  mkdirSync(path.dirname(snapshotPath), { recursive: true })
+  writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2) + '\n', 'utf8')
+  console.log(`Snapshot ditulis: ${snapshotRel} (${snapshot.signals.length} sinyal)`)
+
+  if (writeOnly) {
+    console.log('--write-only: tanpa commit/push.')
+    return
   }
-  console.log(`Push OK: ${data.count} sinyal tersimpan, updatedAt ${new Date(data.updatedAt).toISOString()}`)
+
+  const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
+  git('add', '--', snapshotRel)
+  git('commit', '-m', 'chore(signals): update snapshot setup 2 jam', '--', snapshotRel)
+  git('push', 'origin', branch)
+  console.log(
+    `Push OK: snapshot ${snapshot.signals.length} sinyal ter-commit ke ${branch}, ` +
+      `Vercel auto-deploy ±1 menit. updatedAt ${new Date(snapshot.updatedAt).toISOString()}`
+  )
 }
 
 main().catch((e) => {
-  console.error(e.message || e)
+  console.error(e.stderr?.toString() || e.message || e)
   process.exit(1)
 })

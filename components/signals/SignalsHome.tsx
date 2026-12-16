@@ -41,7 +41,6 @@ export default function SignalsHome() {
   const [data, setData] = useState<BoardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [ingestProtected, setIngestProtected] = useState<boolean | null>(null)
   const [side, setSide] = useState<SideFilter>('all')
   const [status, setStatus] = useState<StatusFilter>('all')
   const [query, setQuery] = useState('')
@@ -59,7 +58,6 @@ export default function SignalsHome() {
     try {
       const res = await fetch('/api/signals', { cache: 'no-store' })
       const json = await res.json()
-      setIngestProtected(Boolean(json.ingestProtected))
       if (json.nexetro?.signals?.length) {
         setData({
           signals: json.nexetro.signals,
@@ -208,14 +206,6 @@ export default function SignalsHome() {
               ? 'Memuat sinyal…'
               : 'Belum ada data sinyal'}
         </span>
-        {ingestProtected === false && (
-          <span
-            className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-300"
-            title="Set SIGNAL_INGEST_TOKEN di server untuk melindungi jalur kirim sinyal"
-          >
-            Ingest terbuka · token belum di-set
-          </span>
-        )}
         {data?.error && <span className="text-amber-300">{data.error}</span>}
       </div>
 
