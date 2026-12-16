@@ -365,6 +365,82 @@ export function simFromSignal(s: NexetroSignal): SimTrade {
 
 const SIM_TERMINAL: SimStatus[] = ['tp', 'sl', 'breakeven', 'expired']
 
+/** A paper trade still occupies its pair+side slot until it closes/expires. */
+export function isSimActive(t: SimTrade): boolean {
+  return !t.closedAt && !SIM_TERMINAL.includes(t.status)
+}
+
+function simKey(symbol: string, side: NexetroSide): string {
+  return `${symbol}:${side}`
+}
+
+/**
+ * Seed fresh signals into the paper simulation: at most ONE active trade per
+ * pair+side. A re-scan/re-push of the same setup (entry shifted slightly,
+ * new createdAt) must not duplicate the trade:
+ * - active trade still waiting-fill -> its levels refresh to the newest
+ *   signal (original createdAt kept, so the 24h expiry still applies);
+ * - active trade already filled/running -> the signal is ignored until
+ *   that trade closes (TP/SL/breakeven/expired);
+ * - no active trade -> seed, unless this exact signal (same id+createdAt)
+ *   was already seeded and closed, so a refresh cannot resurrect it.
+ * A genuinely new signal after the previous trade finished seeds normally.
+ */
+export function seedSimTrades(prev: SimTrade[], signals: NexetroSignal[]): SimTrade[] {
+  let next = prev
+  const fresh: SimTrade[] = []
+  for (const s of signals) {
+    const candidate = simFromSignal(s)
+    const pool = [...fresh, ...next]
+    const active = pool.find((t) => isSimActive(t) && simKey(t.symbol, t.side) === simKey(s.symbol, s.side))
+    if (active) {
+      if (active.status === 'waiting-fill') {
+        const refreshed: SimTrade = {
+          ...active,
+          entryZone: s.entryZone,
+          entry: s.entry,
+          stopLoss: s.stopLoss,
+          takeProfit: s.takeProfit,
+          rr: s.rr,
+          grade: s.grade,
+          effectiveStop: s.stopLoss,
+        }
+        if (fresh.includes(active)) fresh[fresh.indexOf(active)] = refreshed
+        else next = next.map((t) => (t === active ? refreshed : t))
+      }
+      continue
+    }
+    if (pool.some((t) => t.id === candidate.id)) continue
+    fresh.push(candidate)
+  }
+  return fresh.length ? [...fresh, ...next] : next
+}
+
+/**
+ * Migration for stored simulations that already contain duplicates (seeded
+ * before the one-active-trade-per-pair+side rule): keep a single active
+ * trade per pair+side — the earliest filled one when any is running,
+ * otherwise the newest waiting-fill — and drop the other active duplicates.
+ * Closed trades are history and are never removed.
+ */
+export function dedupeSimTrades(trades: SimTrade[]): SimTrade[] {
+  const activeByKey = new Map<string, SimTrade[]>()
+  for (const t of trades) {
+    if (!isSimActive(t)) continue
+    const key = simKey(t.symbol, t.side)
+    activeByKey.set(key, [...(activeByKey.get(key) ?? []), t])
+  }
+  const keep = new Set<SimTrade>()
+  for (const group of activeByKey.values()) {
+    const filled = group.filter((t) => t.status !== 'waiting-fill' || t.filledAt)
+    const winner = filled.length
+      ? filled.reduce((a, b) => ((b.filledAt ?? b.createdAt) < (a.filledAt ?? a.createdAt) ? b : a))
+      : group.reduce((a, b) => (b.createdAt > a.createdAt ? b : a))
+    keep.add(winner)
+  }
+  return trades.filter((t) => !isSimActive(t) || keep.has(t))
+}
+
 /**
  * Advance a simulated trade with a fresh mark price. Fill when price touches
  * the entry zone; then TP/SL and the +1.5R breakeven / +2R +0.5R management

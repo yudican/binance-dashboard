@@ -218,4 +218,66 @@ check('payload order: risiko terlalu kecil untuk minNotional ditolak jelas', () 
   assert.throws(() => N.buildOrderPlan(fakeSignal({ status: 'expired' }), 25, 3), /kedaluwarsa/)
 })
 
+check('simulasi: seed sinyal sama 3x entry bergeser tipis = 1 trade, level terbaru', () => {
+  let sim = []
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 1000, entry: 100, entryZone: [99, 101] })])
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 2000, entry: 100.2, entryZone: [99.2, 101.2] })])
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 3000, entry: 100.4, entryZone: [99.4, 101.4] })])
+  assert.equal(sim.length, 1)
+  assert.equal(sim[0].status, 'waiting-fill')
+  assert.equal(sim[0].entry, 100.4) // level diperbarui ke sinyal terbaru
+  assert.equal(sim[0].createdAt, 1000) // umur asli dipertahankan untuk kedaluwarsa 24 jam
+})
+
+check('simulasi: pair+arah sama saat berjalan tidak menambah trade', () => {
+  let sim = N.seedSimTrades([], [fakeSignal({ createdAt: 1000 })])
+  sim = sim.map((t) => N.advanceSim(t, 100, 1500)) // fill di zona
+  assert.equal(sim[0].status, 'running')
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 2000, entry: 100.3 })])
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 3000, entry: 100.6 })])
+  assert.equal(sim.length, 1)
+  assert.equal(sim[0].entry, 100) // level posisi berjalan tidak digeser sinyal baru
+})
+
+check('simulasi: setelah selesai boleh seed lagi, sinyal lama yang sama tidak bangkit', () => {
+  let sim = N.seedSimTrades([], [fakeSignal({ createdAt: 1000 })])
+  sim = sim.map((t) => N.advanceSim(N.advanceSim(t, 100, 1500), 113, 2000)) // TP
+  assert.equal(sim[0].status, 'tp')
+  // Refresh dengan snapshot sinyal yang sama persis: tidak seed ulang.
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 1000 })])
+  assert.equal(sim.length, 1)
+  // Sinyal baru (scan berikutnya) pair+arah sama: boleh masuk.
+  sim = N.seedSimTrades(sim, [fakeSignal({ createdAt: 5000, entry: 101 })])
+  assert.equal(sim.length, 2)
+  assert.equal(sim.filter((t) => N.isSimActive(t)).length, 1)
+  assert.equal(sim.find((t) => N.isSimActive(t)).entry, 101)
+})
+
+check('simulasi: migrasi dedupe data lama, riwayat selesai dipertahankan', () => {
+  const mk = (over) => ({ ...N.simFromSignal(fakeSignal()), ...over })
+  const stored = [
+    // ICP-style: 3 posisi berjalan pair+arah sama, pertahankan yang paling awal fill.
+    mk({ id: 'a-3', status: 'running', createdAt: 3000, filledAt: 3500, entry: 100.4 }),
+    mk({ id: 'a-1', status: 'running', createdAt: 1000, filledAt: 1500, entry: 100 }),
+    mk({ id: 'a-2', status: 'waiting-fill', createdAt: 2000, entry: 100.2 }),
+    // Pair lain: 3 menunggu fill, pertahankan yang terbaru.
+    mk({ id: 'b-1', symbol: 'OTHERUSDT', status: 'waiting-fill', createdAt: 1000, entry: 50 }),
+    mk({ id: 'b-3', symbol: 'OTHERUSDT', status: 'waiting-fill', createdAt: 3000, entry: 52 }),
+    mk({ id: 'b-2', symbol: 'OTHERUSDT', status: 'waiting-fill', createdAt: 2000, entry: 51 }),
+    // Riwayat selesai pair sama tidak boleh dihapus.
+    mk({ id: 'a-0', status: 'tp', createdAt: 100, filledAt: 200, closedAt: 300, resultR: 2.5 }),
+    mk({ id: 'a-00', status: 'sl', createdAt: 50, filledAt: 60, closedAt: 70, resultR: -1 }),
+  ]
+  const deduped = N.dedupeSimTrades(stored)
+  assert.deepEqual(
+    deduped.map((t) => t.id).sort(),
+    ['a-0', 'a-00', 'a-1', 'b-3']
+  )
+  const stats = N.simStats(deduped)
+  assert.equal(stats.closed, 2) // statistik riwayat tidak berubah/dobel
+  assert.equal(stats.totalR, 1.5)
+  assert.equal(stats.running, 1)
+  assert.equal(stats.waiting, 1)
+})
+
 console.log(`\n${passed} test lulus`)

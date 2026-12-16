@@ -60,7 +60,12 @@ Setiap sinyal otomatis masuk simulasi paper (localStorage browser, jalan
 tanpa login): ter-fill saat harga realtime menyentuh zona entry, lalu
 dilacak dengan aturan Nexetro — floating +1,5R SL ke breakeven, +2R SL ke
 +0,5R, TP/SL/kedaluwarsa (>24 jam atau harga melewati TP tanpa fill).
-Panel di samping board menampilkan floating %/R, status, winrate, total R.
+Satu paper trade aktif per pair+arah: scan/push berikutnya untuk setup yang
+sama hanya memperbarui level trade yang masih menunggu fill, dan diabaikan
+selama trade sudah berjalan; sinyal baru pair+arah sama baru masuk setelah
+trade sebelumnya selesai. Data lama yang terlanjur duplikat di-dedupe saat
+load (riwayat selesai dipertahankan). Halaman `/simulasi` menampilkan
+floating %/R, status, winrate, total R.
 
 ## Batasan store /tmp di Vercel
 
